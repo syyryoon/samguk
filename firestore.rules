@@ -1,0 +1,57 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 한국 시간 날짜 번호
+    function day() { return int(math.floor((request.time.toMillis() + 32400000) / 86400000.0)); }
+    // 나라 하나의 기록 [깬 관문 0~18, 별]
+    function pair(v) {
+      return v is list && v.size() == 2 && v[0] is int && v[1] is int
+        && v[0] >= 0 && v[0] <= 18 && v[1] >= v[0] && v[1] <= v[0] * 3;
+    }
+    function clears(n) { return n.sh[0] + n.we[0] + n.wu[0]; }
+    function stars(n) { return n.sh[1] + n.we[1] + n.wu[1]; }
+    // 어제 자정 점수는 마음대로 못 바꿈
+    function honest(o, d) {
+      return (d.n == o.n && d.d == o.d && d.t == o.t && d.e == o.e)
+        || (d.d == day() && d.t <= request.time.toMillis() + 300000
+          && clears(d.n) >= clears(o.n)
+          && (o.d < day()
+            ? d.e != null && d.e.c == clears(o.n) && d.e.s == stars(o.n) && d.e.t == o.t
+            : d.e == o.e));
+    }
+    function shape(d) {
+      return d.keys().hasOnly(['nick', 'n', 't', 'd', 'e', 'claim'])
+        && d.nick is string && d.nick.size() >= 1 && d.nick.size() <= 10
+        && d.n.keys().hasOnly(['sh', 'we', 'wu'])
+        && pair(d.n.sh) && pair(d.n.we) && pair(d.n.wu)
+        && d.t is int && d.d is int && d.claim is int;
+    }
+    // 랭킹: 누구나 보고, 자기 것만 올림
+    match /rank/{uid} {
+      allow read: if true;
+      allow create: if request.auth != null && request.auth.uid == uid
+        && shape(request.resource.data)
+        && request.resource.data.e == null && request.resource.data.claim == 0
+        && request.resource.data.d == day()
+        && request.resource.data.t <= request.time.toMillis() + 300000;
+      allow update: if request.auth != null && request.auth.uid == uid
+        && shape(request.resource.data)
+        && honest(resource.data, request.resource.data)
+        && (request.resource.data.claim == resource.data.claim || request.resource.data.claim == day());
+    }
+    // 내 기록: 본인만
+    match /saves/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow create, update: if request.auth != null && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['rev', 'name', 'j', 'at'])
+        && request.resource.data.rev is int
+        && request.resource.data.j is string && request.resource.data.j.size() < 200000
+        && request.resource.data.at == request.time;
+    }
+    match /clock/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow create, update: if request.auth != null && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['at']) && request.resource.data.at == request.time;
+    }
+  }
+}
